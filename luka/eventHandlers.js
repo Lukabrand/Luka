@@ -331,101 +331,82 @@ function setupAntiEdit(Guru) {
 }
 
 function setupStatusHandlers(Guru) {
-    // WhatsApp may deliver several status updates in one upsert. Process every
-    // message instead of silently dropping everything after messages[0].
     Guru.ev.on("messages.upsert", async (event) => {
         const messages = Array.isArray(event?.messages) ? event.messages : [];
         if (!messages.length) return;
 
-        await Promise.allSettled(messages.map(async (originalMessage) => {
+        await Promise.allSettled(messages.map(async (mek) => {
             try {
-                let mek = originalMessage;
                 if (!mek?.message || mek.key?.remoteJid !== "status@broadcast") return;
-
-                mek.message =
-                    getContentType(mek.message) === "ephemeralMessage"
-                        ? mek.message.ephemeralMessage.message
-                        : mek.message;
 
                 const s = await getAllSettings();
                 const rawParticipant =
-                    mek.participant || mek.key.participantPn || mek.key.participant;
+                    mek.participant || mek.key?.participantPn || mek.key?.participant;
                 const participantJid = await resolveRealJid(Guru, rawParticipant);
-                const shouldView = s.AUTO_READ_STATUS === "true";
-                if (!shouldView) return;
-
-                const readKey =
-                    participantJid && participantJid !== mek.key.participant
-                        ? { ...mek.key, participant: participantJid }
-                        : mek.key;
-
-                const delaySeconds = Math.max(0, Number(s.STATUS_VIEW_DELAY) || 0);
-                if (delaySeconds > 0) {
-                    await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000));
+                if (!participantJid) {
+                    console.warn("[STATUS] Cannot resolve status owner; skipping reaction.");
+                    return;
                 }
 
-                // Viewing and reacting are independent WhatsApp actions. Run them
-                // together so a slow read acknowledgement does not hold up the like.
-                const actions = [Guru.readMessages([readKey])];
+                const shouldView = s.AUTO_READ_STATUS === "true";
+                const shouldLike = s.AUTO_LIKE_STATUS === "true";
+                const tasks = [];
 
-                if (s.AUTO_LIKE_STATUS === "true" && participantJid) {
-                    const reactSetting = (s.STATUS_REACT_EMOJI || "").trim();
-                    let reactContent;
+                if (shouldView) {
+                    const readKey = { ...mek.key };
+                    const delaySeconds = Math.max(0, Number(s.STATUS_VIEW_DELAY) || 0);
+                    tasks.push((async () => {
+                        if (delaySeconds > 0) {
+                            await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000));
+                        }
+                        await Guru.readMessages([readKey]);
+                    })());
+                }
 
-                    if (reactSetting.toLowerCase() === "name") {
-                        reactContent = mek.pushName || mek.key?.pushName || "Unknown";
-                    } else if (reactSetting.toLowerCase() === "brand") {
-                        const brandPhrase =
-                            (s.STATUS_BRAND_PHRASE || "").trim() ||
-                            `👀 Seen by ${s.BOT_NAME || "LUKA"}`;
-                        const tz = s.TIME_ZONE || "Africa/Dar_es_Salaam";
-                        const now = new Date();
-                        const timeStr = new Intl.DateTimeFormat("en-US", {
-                            hour: "numeric", minute: "numeric", hour12: true, timeZone: tz,
-                        }).format(now);
-                        const dateStr = new Intl.DateTimeFormat("en-GB", {
-                            day: "2-digit", month: "2-digit", timeZone: tz,
-                        }).format(now);
-                        reactContent = `${brandPhrase} • ${timeStr} ${dateStr}`;
-                    } else if (reactSetting) {
-                        reactContent = reactSetting;
-                    } else {
-                        const pool = (s.STATUS_LIKE_EMOJIS || "❤️,🔥,😍,💯,👏")
-                            .split(",").map((e) => e.trim()).filter(Boolean);
-                        reactContent = pool[Math.floor(Math.random() * pool.length)];
-                    }
+                if (shouldLike && mek.key?.id) {
+                    // WhatsApp status reactions must reference the ORIGINAL status key.
+                    // Do not replace key.participant with a resolved PN/LID: doing so can
+                    // make the reaction refer to a different/nonexistent status message.
+                    const statusKey = { ...mek.key };
+                    const configured = (s.STATUS_REACT_EMOJI || "").trim();
+                    const pool = (s.STATUS_LIKE_EMOJIS || "❤️,🔥,😍,💯,👏")
+                        .split(",").map((value) => value.trim()).filter(Boolean);
+                    const fallbackEmoji = pool[Math.floor(Math.random() * pool.length)] || "❤️";
+                    const reactEmoji =
+                        !configured || ["name", "brand"].includes(configured.toLowerCase())
+                            ? fallbackEmoji
+                            : configured;
 
-                    const fallbackPool = (s.STATUS_LIKE_EMOJIS || "❤️,🔥,😍,💯,👏")
-                        .split(",").map((e) => e.trim()).filter(Boolean);
-                    const fallbackEmoji = fallbackPool[
-                        Math.floor(Math.random() * fallbackPool.length)
-                    ] || "❤️";
-                    const reactKey = { ...mek.key, participant: participantJid };
-                    const sendReaction = (value) => Guru.sendMessage(
-                        "status@broadcast",
-                        { react: { text: value, key: reactKey } },
-                        { statusJidList: [participantJid] },
-                    );
+                    tasks.push((async () => {
+                        const sendStatusReaction = (emoji) =>
+                            Guru.sendMessage(
+                                "status@broadcast",
+                                { react: { text: emoji, key: statusKey } },
+                                { statusJidList: [participantJid] },
+                            );
 
-                    actions.push((async () => {
                         try {
-                            await sendReaction(reactContent);
-                        } catch (reactErr) {
-                            if (reactSetting && reactContent !== fallbackEmoji) {
-                                await sendReaction(fallbackEmoji);
-                            } else {
-                                throw reactErr;
-                            }
+                            await sendStatusReaction(reactEmoji);
+                            console.log(`[STATUS] Reaction sent: ${reactEmoji} -> ${participantJid}`);
+                        } catch (firstError) {
+                            if (reactEmoji === fallbackEmoji) throw firstError;
+                            await sendStatusReaction(fallbackEmoji);
+                            console.log(`[STATUS] Fallback reaction sent: ${fallbackEmoji} -> ${participantJid}`);
                         }
                     })());
                 }
 
-                const results = await Promise.allSettled(actions);
+                const results = await Promise.allSettled(tasks);
                 for (const result of results) {
-                    if (result.status === "rejected") throw result.reason;
+                    if (result.status === "rejected") {
+                        console.error("[STATUS] View/like action failed:", result.reason?.message || result.reason);
+                    }
                 }
 
-                if (s.AUTO_REPLY_STATUS === "true" && !mek.key.fromMe && participantJid) {
+                if (
+                    shouldView && s.AUTO_REPLY_STATUS === "true" &&
+                    !mek.key.fromMe && participantJid
+                ) {
                     await Guru.sendMessage(
                         participantJid,
                         { text: s.STATUS_REPLY_TEXT || DEFAULT_SETTINGS.STATUS_REPLY_TEXT },
@@ -433,15 +414,7 @@ function setupStatusHandlers(Guru) {
                     );
                 }
             } catch (error) {
-                const code = error?.output?.statusCode || error?.code || "";
-                const msg = error?.message || "";
-                const transient =
-                    code === 428 || msg === "Connection Closed" ||
-                    msg.includes("ECONNRESET") || msg.includes("ETIMEDOUT") ||
-                    msg.includes("ECONNREFUSED") || msg.includes("EPIPE") ||
-                    msg.includes("Connection Terminated") || msg.includes("Stream Errored") ||
-                    String(code) === "ECONNRESET" || String(code) === "EPIPE";
-                if (!transient) console.error("Error Processing Status Actions:", error);
+                console.error("[STATUS] Error processing status:", error?.message || error);
             }
         }));
     });
