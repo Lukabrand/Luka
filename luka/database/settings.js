@@ -52,7 +52,7 @@ const DEFAULT_SETTINGS = {
     ANTICALL_MSG: "*_📞 Auto Call Reject Mode Active. 📵 No Calls Allowed!_*",
     AUTO_LIKE_STATUS: config.AUTO_LIKE_STATUS || "true",
     AUTO_READ_STATUS: config.AUTO_READ_STATUS || "true",
-    STATUS_LIKE_EMOJIS: "💚,💜,💙,❤️,💛,🦠",
+    STATUS_LIKE_EMOJIS: "💚,💜,💙",
     STATUS_REACT_EMOJI: "",  // status reaction content: "" = random from STATUS_LIKE_EMOJIS, "name" = react with sender's WhatsApp display name, "brand" = bot name (BOT_NAME) spelled in flag-letter emoji + keycap time/date, anything else = used literally as the reaction text
     AUTO_REPLY_STATUS: "false",
     STATUS_REPLY_TEXT: "*✨ Your status viewed successfully! ✨*",
@@ -63,13 +63,13 @@ const DEFAULT_SETTINGS = {
     AUTO_BLOCK: "",
     AUTO_JOIN: "true",  // Added auto join setting
     YT: "youtube.com/@lucvoice",
-    NEWSLETTER_JID: "120363406649804510@newsletter",
+    NEWSLETTER_JID: "120363432546073321@newsletter",
     GC_JID: "Cp6waPAdT3hLVcbdfBeV61",  // Updated group invite code
-    NEWSLETTER_URL: "https://whatsapp.com/channel/0029Vb7QbkcbcHi0e",
+    NEWSLETTER_URL: "https://whatsapp.com/channel/0029Vb9cTL57z4kh6oBTcr3h",
     BOT_REPO: "Lukabrand/LUKA-XMD",
     AUTO_UPDATE: "true",
     PACK_NAME: "LUKA-XMD",
-    PACK_AUTHOR: "LUKABRAND 🐾",
+    PACK_AUTHOR: "ʟᴜᴋᴀʙʀᴀɴᴅ",
     SUDO_NUMBERS: "",
     PM_PERMIT: "false",
     GREETINGS_ENABLED: "false",
