@@ -340,13 +340,15 @@ function setupStatusHandlers(Guru) {
                 if (!mek?.message || mek.key?.remoteJid !== "status@broadcast") return;
 
                 const s = await getAllSettings();
+                // Keep the status author's ORIGINAL JID from the incoming status key.
+                // Baileys expects this same JID in statusJidList when reacting.
+                const statusAuthorJid =
+                    mek.key?.participant || mek.participant || mek.key?.participantPn;
                 const rawParticipant =
                     mek.participant || mek.key?.participantPn || mek.key?.participant;
-                const participantJid = await resolveRealJid(Guru, rawParticipant);
-                if (!participantJid) {
-                    console.warn("[STATUS] Cannot resolve status owner; skipping reaction.");
-                    return;
-                }
+                const participantJid = rawParticipant
+                    ? await resolveRealJid(Guru, rawParticipant)
+                    : null;
 
                 const shouldView = s.AUTO_READ_STATUS === "true";
                 const shouldLike = s.AUTO_LIKE_STATUS === "true";
@@ -363,7 +365,7 @@ function setupStatusHandlers(Guru) {
                     })());
                 }
 
-                if (shouldLike && mek.key?.id) {
+                if (shouldLike && mek.key?.id && statusAuthorJid) {
                     // WhatsApp status reactions must reference the ORIGINAL status key.
                     // Do not replace key.participant with a resolved PN/LID: doing so can
                     // make the reaction refer to a different/nonexistent status message.
@@ -382,16 +384,16 @@ function setupStatusHandlers(Guru) {
                             Guru.sendMessage(
                                 "status@broadcast",
                                 { react: { text: emoji, key: statusKey } },
-                                { statusJidList: [participantJid] },
+                                { statusJidList: [statusAuthorJid] },
                             );
 
                         try {
                             await sendStatusReaction(reactEmoji);
-                            console.log(`[STATUS] Reaction sent: ${reactEmoji} -> ${participantJid}`);
+                            console.log(`[STATUS] Reaction request accepted: ${reactEmoji} -> ${statusAuthorJid}`);
                         } catch (firstError) {
                             if (reactEmoji === fallbackEmoji) throw firstError;
                             await sendStatusReaction(fallbackEmoji);
-                            console.log(`[STATUS] Fallback reaction sent: ${fallbackEmoji} -> ${participantJid}`);
+                            console.log(`[STATUS] Fallback reaction request accepted: ${fallbackEmoji} -> ${statusAuthorJid}`);
                         }
                     })());
                 }
