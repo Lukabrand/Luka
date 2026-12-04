@@ -331,164 +331,119 @@ function setupAntiEdit(Guru) {
 }
 
 function setupStatusHandlers(Guru) {
-    Guru.ev.on("messages.upsert", async (mek) => {
-        try {
-            mek = mek.messages[0];
-            if (!mek || !mek.message) return;
+    // WhatsApp may deliver several status updates in one upsert. Process every
+    // message instead of silently dropping everything after messages[0].
+    Guru.ev.on("messages.upsert", async (event) => {
+        const messages = Array.isArray(event?.messages) ? event.messages : [];
+        if (!messages.length) return;
 
-            mek.message =
-                getContentType(mek.message) === "ephemeralMessage"
-                    ? mek.message.ephemeralMessage.message
-                    : mek.message;
+        await Promise.allSettled(messages.map(async (originalMessage) => {
+            try {
+                let mek = originalMessage;
+                if (!mek?.message || mek.key?.remoteJid !== "status@broadcast") return;
 
-            if (mek.key?.remoteJid !== "status@broadcast") return;
+                mek.message =
+                    getContentType(mek.message) === "ephemeralMessage"
+                        ? mek.message.ephemeralMessage.message
+                        : mek.message;
 
-            const s = await getAllSettings();
+                const s = await getAllSettings();
+                const rawParticipant =
+                    mek.participant || mek.key.participantPn || mek.key.participant;
+                const participantJid = await resolveRealJid(Guru, rawParticipant);
+                const shouldView = s.AUTO_READ_STATUS === "true";
+                if (!shouldView) return;
 
-            const rawParticipant =
-                mek.participant || mek.key.participantPn || mek.key.participant;
-            const participantJid = await resolveRealJid(Guru, rawParticipant);
+                const readKey =
+                    participantJid && participantJid !== mek.key.participant
+                        ? { ...mek.key, participant: participantJid }
+                        : mek.key;
 
-            const shouldView = s.AUTO_READ_STATUS === "true";
-
-            const readKey =
-                participantJid && participantJid !== mek.key.participant
-                    ? { ...mek.key, participant: participantJid }
-                    : mek.key;
-
-            if (shouldView) {
-                const delaySeconds = Number(s.STATUS_VIEW_DELAY) || 0;
+                const delaySeconds = Math.max(0, Number(s.STATUS_VIEW_DELAY) || 0);
                 if (delaySeconds > 0) {
-                    await new Promise((resolve) =>
-                        setTimeout(resolve, delaySeconds * 1000),
-                    );
-                }
-                await Guru.readMessages([readKey]);
-            }
-
-            if (
-                shouldView &&
-                s.AUTO_LIKE_STATUS === "true" &&
-                participantJid
-            ) {
-                const reactSetting = (s.STATUS_REACT_EMOJI || "").trim();
-                let reactContent;
-
-                if (reactSetting.toLowerCase() === "name") {
-                    // React with the sender's WhatsApp display name instead of an emoji.
-                    // Note: this is unofficial — WhatsApp's reaction UI is built for emoji,
-                    // so rendering of plain text can vary between client versions.
-                    reactContent =
-                        mek.pushName || mek.key?.pushName || "Unknown";
-                } else if (reactSetting.toLowerCase() === "brand") {
-                    // Branded phrase + the date/time the status was viewed, e.g.
-                    // "👀 Seen by ULTRA GURU • 14:32 18/09". Same caveat as "name":
-                    // unofficial, so a client may reject/mis-render the long text —
-                    // the existing fallback-to-emoji retry below still applies.
-                    const brandPhrase =
-                        (s.STATUS_BRAND_PHRASE || "").trim() ||
-                        `👀 Seen by ${s.BOT_NAME || "ULTRA GURU"}`;
-                    const tz = s.TIME_ZONE || "Africa/Nairobi";
-                    const now = new Date();
-                    const timeStr = new Intl.DateTimeFormat("en-US", {
-                        hour: "numeric",
-                        minute: "numeric",
-                        hour12: true,
-                        timeZone: tz,
-                    }).format(now);
-                    const dateStr = new Intl.DateTimeFormat("en-GB", {
-                        day: "2-digit",
-                        month: "2-digit",
-                        timeZone: tz,
-                    }).format(now);
-                    reactContent = `${brandPhrase} • ${timeStr} ${dateStr}`;
-                } else if (reactSetting) {
-                    // A fixed custom emoji/text the owner configured with .setreact
-                    reactContent = reactSetting;
-                } else {
-                    // Default: pick randomly from the emoji pool
-                    const statusEmojis = (
-                        s.STATUS_LIKE_EMOJIS ||
-                        "🥼,🏅,🎖️,🧧,🎐,🏅,🏆,🥇,🥈,🏆"
-                    )
-                        .split(",")
-                        .map((e) => e.trim())
-                        .filter(Boolean);
-                    reactContent =
-                        statusEmojis[Math.floor(Math.random() * statusEmojis.length)];
+                    await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000));
                 }
 
-                const fallbackEmoji = () => {
-                    const pool = (
-                        s.STATUS_LIKE_EMOJIS ||
-                        "🥼,🏅,🎖️,🧧,🎐,🏅,🏆,🥇,🥈,🏆"
-                    )
-                        .split(",")
-                        .map((e) => e.trim())
-                        .filter(Boolean);
-                    return pool[Math.floor(Math.random() * pool.length)];
-                };
+                // Viewing and reacting are independent WhatsApp actions. Run them
+                // together so a slow read acknowledgement does not hold up the like.
+                const actions = [Guru.readMessages([readKey])];
 
-                const reactKey = { ...mek.key, participant: participantJid };
-                const sendReaction = (text) =>
-                    Guru.sendMessage(
+                if (s.AUTO_LIKE_STATUS === "true" && participantJid) {
+                    const reactSetting = (s.STATUS_REACT_EMOJI || "").trim();
+                    let reactContent;
+
+                    if (reactSetting.toLowerCase() === "name") {
+                        reactContent = mek.pushName || mek.key?.pushName || "Unknown";
+                    } else if (reactSetting.toLowerCase() === "brand") {
+                        const brandPhrase =
+                            (s.STATUS_BRAND_PHRASE || "").trim() ||
+                            `👀 Seen by ${s.BOT_NAME || "LUKA"}`;
+                        const tz = s.TIME_ZONE || "Africa/Dar_es_Salaam";
+                        const now = new Date();
+                        const timeStr = new Intl.DateTimeFormat("en-US", {
+                            hour: "numeric", minute: "numeric", hour12: true, timeZone: tz,
+                        }).format(now);
+                        const dateStr = new Intl.DateTimeFormat("en-GB", {
+                            day: "2-digit", month: "2-digit", timeZone: tz,
+                        }).format(now);
+                        reactContent = `${brandPhrase} • ${timeStr} ${dateStr}`;
+                    } else if (reactSetting) {
+                        reactContent = reactSetting;
+                    } else {
+                        const pool = (s.STATUS_LIKE_EMOJIS || "❤️,🔥,😍,💯,👏")
+                            .split(",").map((e) => e.trim()).filter(Boolean);
+                        reactContent = pool[Math.floor(Math.random() * pool.length)];
+                    }
+
+                    const fallbackPool = (s.STATUS_LIKE_EMOJIS || "❤️,🔥,😍,💯,👏")
+                        .split(",").map((e) => e.trim()).filter(Boolean);
+                    const fallbackEmoji = fallbackPool[
+                        Math.floor(Math.random() * fallbackPool.length)
+                    ] || "❤️";
+                    const reactKey = { ...mek.key, participant: participantJid };
+                    const sendReaction = (value) => Guru.sendMessage(
                         "status@broadcast",
-                        { react: { text, key: reactKey } },
+                        { react: { text: value, key: reactKey } },
                         { statusJidList: [participantJid] },
                     );
 
-                try {
-                    await sendReaction(reactContent);
-                } catch (reactErr) {
-                    // A custom/name reaction can be rejected by some client versions since
-                    // it's not an official emoji. Don't lose the reaction — retry once with
-                    // a safe emoji from the pool instead of letting it fail silently.
-                    const wasCustom = reactContent !== "" && reactSetting !== "";
-                    if (wasCustom) {
+                    actions.push((async () => {
                         try {
-                            await sendReaction(fallbackEmoji());
-                        } catch (_) {
-                            // give up quietly, same as pre-existing behavior for transient errors
+                            await sendReaction(reactContent);
+                        } catch (reactErr) {
+                            if (reactSetting && reactContent !== fallbackEmoji) {
+                                await sendReaction(fallbackEmoji);
+                            } else {
+                                throw reactErr;
+                            }
                         }
-                    } else {
-                        throw reactErr;
-                    }
+                    })());
                 }
-            }
 
-            if (
-                shouldView &&
-                s.AUTO_REPLY_STATUS === "true" &&
-                !mek.key.fromMe &&
-                participantJid
-            ) {
-                await Guru.sendMessage(
-                    participantJid,
-                    {
-                        text:
-                            s.STATUS_REPLY_TEXT ||
-                            DEFAULT_SETTINGS.STATUS_REPLY_TEXT,
-                    },
-                    { quoted: mek },
-                );
+                const results = await Promise.allSettled(actions);
+                for (const result of results) {
+                    if (result.status === "rejected") throw result.reason;
+                }
+
+                if (s.AUTO_REPLY_STATUS === "true" && !mek.key.fromMe && participantJid) {
+                    await Guru.sendMessage(
+                        participantJid,
+                        { text: s.STATUS_REPLY_TEXT || DEFAULT_SETTINGS.STATUS_REPLY_TEXT },
+                        { quoted: mek },
+                    );
+                }
+            } catch (error) {
+                const code = error?.output?.statusCode || error?.code || "";
+                const msg = error?.message || "";
+                const transient =
+                    code === 428 || msg === "Connection Closed" ||
+                    msg.includes("ECONNRESET") || msg.includes("ETIMEDOUT") ||
+                    msg.includes("ECONNREFUSED") || msg.includes("EPIPE") ||
+                    msg.includes("Connection Terminated") || msg.includes("Stream Errored") ||
+                    String(code) === "ECONNRESET" || String(code) === "EPIPE";
+                if (!transient) console.error("Error Processing Status Actions:", error);
             }
-        } catch (error) {
-            const code = error?.output?.statusCode || error?.code || "";
-            const msg = error?.message || "";
-            const transient =
-                code === 428 ||
-                msg === "Connection Closed" ||
-                msg.includes("ECONNRESET") ||
-                msg.includes("ETIMEDOUT") ||
-                msg.includes("ECONNREFUSED") ||
-                msg.includes("EPIPE") ||
-                msg.includes("Connection Terminated") ||
-                msg.includes("Stream Errored") ||
-                String(code) === "ECONNRESET" ||
-                String(code) === "EPIPE";
-            if (transient) return;
-            console.error("Error Processing Status Actions:", error);
-        }
+        }));
     });
 }
 
