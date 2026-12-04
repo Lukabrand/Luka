@@ -132,7 +132,7 @@ const GuruAntiLink = async (Guru, message, getGroupMetadata) => {
         }
 
         const settings = await getAllSettings();
-        const botName = settings.BOT_NAME || 'ULTRA GURU';
+        const botName = settings.BOT_NAME || 'LUKA-XMD';
         
         if (sender.endsWith('@lid')) {
             const cached = getLidMapping(sender);
@@ -473,7 +473,7 @@ const GuruAntiBot = async (Guru, message, getGroupMetadata) => {
         if (groupAdmins.includes(senderNum)) return; // Spare admins
 
         const settings = await getAllSettings();
-        const botName = settings.BOT_NAME || 'ULTRA GURU';
+        const botName = settings.BOT_NAME || 'LUKA-XMD';
 
         // Delete the offending command message silently
         try { await Guru.sendMessage(from, { delete: message.key }); } catch {}
@@ -531,7 +531,7 @@ const GuruAntiGroupMention = async (Guru, message, getGroupMetadata) => {
         if (!sender || sender.endsWith('@g.us')) return;
         
         const settings = await getAllSettings();
-        const botName = settings.BOT_NAME || 'ULTRA GURU';
+        const botName = settings.BOT_NAME || 'LUKA-XMD';
         
         if (sender.endsWith('@lid')) {
             const cached = getLidMapping(sender);
@@ -664,7 +664,7 @@ function getTimeBlock() {
 const GuruAutoBio = async (Guru) => {
                 try {
                     const settings = await getAllSettings();
-                    const botName = settings.BOT_NAME || 'ULTRA GURU';
+                    const botName = settings.BOT_NAME || 'LUKA-XMD';
                     
                     const block = getTimeBlock();
                     const timeDate = getCurrentDateTime();
