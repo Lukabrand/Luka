@@ -31,7 +31,7 @@ const SettingsDB = DATABASE.define(
 
 const DEFAULT_SETTINGS = {
     PREFIX: ".",
-    OWNER_NAME: "Lukabrand",
+    OWNER_NAME: "ʟᴜᴋᴀʙʀᴀɴᴅ",
     OWNER_NUMBER: "255768619068",
     BOT_NAME: "LUKA-XMD",
     FOOTER: "ᴘᴏᴡᴇʀᴇᴅ ʙʏ ʟᴜᴋᴀʙʀᴀɴᴅ",
